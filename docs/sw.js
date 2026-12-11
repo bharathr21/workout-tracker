@@ -1,12 +1,12 @@
 /* Keeps the app working with no signal: serves the saved copy at once and
    refreshes it in the background, so updates show up on the next launch.
    Calls to the Google Sheet are not touched. */
-const CACHE = 'wt-shell-v1';
+const CACHE = 'wt-shell-v2'; // change this whenever an icon changes, so phones fetch the new one
 const FONTS = 'wt-fonts';
 const SHELL = ['./', 'index.html', 'styles.css', 'logic.js', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()

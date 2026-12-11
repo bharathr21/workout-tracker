@@ -76,7 +76,7 @@ The URL and token are stored on the phone only, never in the code. To change the
 ## For development
 
 - `node test/run.js` runs the tests: the Apps Script against an in-memory sheet, and the app's logic.
-- `python3 tools/make_icons.py` redraws the icons in `docs/icons/`.
+- `python3 tools/make_icons.py` makes the icons in `docs/icons/` from `docs/icons/app-icon.png` (needs Pillow). After changing icons, bump `CACHE` in `docs/sw.js` so phones fetch them, then remove and re-add the home-screen icon.
 - To try the app on a Mac: `cd docs && python3 -m http.server 8000`, then open http://localhost:8000.
 - `prototype/` is the clickable mock-up with sample data used to agree the design.
 

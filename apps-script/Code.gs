@@ -1,4 +1,8 @@
 /**
+ * @OnlyCurrentDoc  Limits this script's access to the one spreadsheet it's attached to.
+ */
+
+/**
  * Workout log: a small web app that lets the iPhone app read your program
  * from this sheet and write logged sets back into it.
  *
@@ -46,6 +50,37 @@ function setupToken() {
   var token = Utilities.getUuid().replace(/-/g, '');
   PropertiesService.getScriptProperties().setProperty('TOKEN', token);
   Logger.log('Your token (paste it into the app): ' + token);
+}
+
+/**
+ * Run from the editor to check how the sheet is read. Changes nothing.
+ * Also a safe way to approve the script's permissions, since it doesn't touch the token.
+ */
+function checkSetup() {
+  var S = sheet_(), R = read_(S.sh), weeks = parse_(R.vals, R.disp, R.C, S.tz);
+  function cols(o) {
+    return Object.keys(o).filter(function (k) { return o[k] >= 0; }).map(function (k) { return k + ' = ' + colName_(o[k]); }).join(', ');
+  }
+  var lines = [
+    'Tab: ' + S.sh.getName(),
+    'Token set: ' + (PropertiesService.getScriptProperties().getProperty('TOKEN') ? 'yes' : 'no, run setupToken'),
+    'Prescription columns: ' + cols(R.C.rx),
+    'Log columns: ' + cols(R.C.log),
+  ];
+  weeks.forEach(function (W) {
+    W.days.forEach(function (D) {
+      lines.push(W.label + ' / ' + D.label + ': ' + (D.ex.map(function (X) { return X.l + '. ' + X.name; }).join(', ') || 'no exercises'));
+    });
+  });
+  if (!weeks.length) lines.push('No "Week 1" / "Day 1" rows found in column A.');
+  Logger.log(lines.join('\n'));
+  return lines;
+}
+
+function colName_(i) {
+  var s = '';
+  for (i = i + 1; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + ((i - 1) % 26)) + s;
+  return s;
 }
 
 function doGet() {

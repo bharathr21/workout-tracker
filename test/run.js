@@ -22,6 +22,7 @@ class Sheet {
   get(r, c) { return (this.g[r - 1] || [])[c - 1] ?? ''; }
   put(r, c, v) { while (this.g.length < r) this.g.push([]); const row = this.g[r - 1]; while (row.length < c) row.push(''); row[c - 1] = v; }
   formats = {};
+  getName() { return 'Sheet1'; }
 }
 class Range {
   constructor(s, r, c, nr, nc) { Object.assign(this, { s, r, c, nr, nc }); }
@@ -194,6 +195,15 @@ test('missing required columns are named', () => {
   const r = post({ action: 'read' });
   assert.strictEqual(r.ok, false);
   assert.match(r.error, /sets \(after Date\), reps \(after Date\)/);
+});
+test('checkSetup reports the columns and program without changing anything', () => {
+  const { ctx, sheet } = gas(fixture());
+  const before = JSON.stringify(sheet.g);
+  const lines = ctx.checkSetup();
+  assert.ok(lines.includes('Token set: yes'));
+  assert.ok(lines.includes('Log columns: date = I, load = J, sets = L, reps = K, diff = M, notes = N'), lines.join('\n'));
+  assert.ok(lines.some(l => l.startsWith('Week 1 / Day 2: A. Deadlift, B. Bench')));
+  assert.strictEqual(JSON.stringify(sheet.g), before);
 });
 test('setupToken stores a token', () => {
   const { ctx, props } = gas(fixture(), {});

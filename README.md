@@ -41,6 +41,8 @@ A new row starts only when the weight or reps change. The date (and the exercise
 
 **After changing Code.gs later:** Deploy → Manage deployments → pencil icon → Version: **New version** → Deploy. The URL stays the same.
 
+**To check the setup:** choose **checkSetup** in the function menu and press **Run**. The execution log lists the columns it found and every week, day and exercise. It changes nothing.
+
 ### 2. Put the app on GitHub Pages
 
 1. Create a new repository on GitHub and push this folder to it. `.gitignore` keeps `.xlsx` and `.csv` files out, so sheet downloads stay on your Mac.
@@ -54,6 +56,13 @@ A new row starts only when the weight or reps change. The date (and the exercise
 3. Tap **Share → Add to Home Screen**. From now on, open it from the home-screen icon.
 
 The URL and token are stored on the phone only, never in the code. To change them, use **Sheet connection** at the bottom of the home screen.
+
+### Security
+
+- The repository holds no secrets, so it can be public. The token lives in the script's properties and on your phone.
+- The script can only touch the spreadsheet it's attached to (`@OnlyCurrentDoc`), and only in the ways written in `Code.gs`: read the program and logs, write log rows, add an exercise row. It can't reach your other files, your email or your Google account.
+- Without the token the web app answers every request with "Wrong token".
+- If the token ever leaks, run **setupToken** again: the old token stops working at once. Then enter the new one in the app. You can also switch the web app off entirely under Deploy → Manage deployments → Archive.
 
 ## Using it
 
@@ -70,3 +79,4 @@ The URL and token are stored on the phone only, never in the code. To change the
 - `python3 tools/make_icons.py` redraws the icons in `docs/icons/`.
 - To try the app on a Mac: `cd docs && python3 -m http.server 8000`, then open http://localhost:8000.
 - `prototype/` is the clickable mock-up with sample data used to agree the design.
+

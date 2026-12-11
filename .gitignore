@@ -1,0 +1,6 @@
+# Your workout data stays off GitHub
+*.xlsx
+*.xls
+*.csv
+.DS_Store
+node_modules/

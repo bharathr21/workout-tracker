@@ -219,7 +219,11 @@ test('grouping: a new row only when weight or reps change', () => {
 });
 test('rep defaults from the prescription', () => {
   assert.deepStrictEqual([0, 1, 2, 3].map(n => WT.rxReps('10,8,6', n)), [10, 8, 6, 6]);
-  assert.strictEqual(WT.rxReps('6-8 / side', 0), 6);
+  assert.strictEqual(WT.rxReps('6-8', 0), 8, 'a range starts at its top');
+  assert.strictEqual(WT.rxReps('6-8 / side', 0), 8);
+  assert.strictEqual(WT.rxReps('5 – 6', 2), 6);
+  assert.strictEqual(WT.rxReps('6 to 8', 0), 8);
+  assert.strictEqual(WT.rxReps('12', 0), 12);
   assert.strictEqual(WT.rxReps('one minute', 0), null);
   assert.strictEqual(WT.rxReps('fail', 0), null);
 });

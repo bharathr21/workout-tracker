@@ -15,15 +15,15 @@
     return m ? +m[1] : null;
   }
 
-  /** Reps to start the wheel at for working set n (0-based): "10,8,6" -> 10, 8, 6; "5-6" -> 5; "fail" -> null */
+  /** Reps to start the wheel at for working set n (0-based): "10,8,6" -> 10, 8, 6; "6-8" -> 8 (top of the range); "fail" -> null */
   function rxReps(r, n) {
     r = String(r == null ? '' : r).trim();
     if (LIST_RE.test(r)) {
       var a = r.split(',').map(Number);
       return a[Math.min(n, a.length - 1)];
     }
-    var m = r.match(/^(\d+)/);
-    return m ? +m[1] : null;
+    var m = r.match(/^(\d+)(?:\s*(?:-|–|—|to)\s*(\d+))?/i);
+    return m ? +(m[2] || m[1]) : null;
   }
 
   /**

@@ -37,7 +37,7 @@ class Range {
 function gas(grid, props = { TOKEN: 'secret' }) {
   const sheet = new Sheet(grid);
   const ctx = {
-    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSpreadsheetTimeZone: () => 'UTC', getSheets: () => [sheet], getSheetByName: () => sheet }), flush() {} },
+    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getName: () => 'Test program', getSpreadsheetTimeZone: () => 'UTC', getSheets: () => [sheet], getSheetByName: () => sheet }), flush() {} },
     Utilities: { formatDate: d => ymd(d), parseDate: s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); }, getUuid: () => 'aaaa-bbbb' },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
@@ -84,6 +84,7 @@ test('reads weeks, days, exercises and prescriptions', () => {
   const { post } = gas(fixture());
   const r = post({ action: 'read' });
   assert.ok(r.ok, r.error);
+  assert.strictEqual(r.title, 'Test program', 'sends the spreadsheet name for the sheet switcher');
   assert.deepStrictEqual(r.columns.sort(), ['date', 'diff', 'load', 'notes', 'reps', 'sets'].sort());
   const W = r.weeks[0];
   assert.strictEqual(W.label, 'Week 1');

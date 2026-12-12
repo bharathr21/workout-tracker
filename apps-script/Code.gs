@@ -274,7 +274,7 @@ function readAll_() {
     }) };
   });
   var columns = Object.keys(R.C.log).filter(function (k) { return R.C.log[k] >= 0; });
-  return { weeks: weeks, columns: columns };
+  return { title: SpreadsheetApp.getActiveSpreadsheet().getName(), weeks: weeks, columns: columns };
 }
 
 function group_(sets) {

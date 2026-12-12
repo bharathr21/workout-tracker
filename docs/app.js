@@ -13,15 +13,43 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const linkify = s => esc(s).replace(/https?:\/\/[^\s<]+/g, u => `<a href="${u}" target="_blank" rel="noopener">${/youtu/.test(u) ? 'Watch video' : 'Open link'}</a>`);
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode or full */ } }
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; /* private mode or full */ } },
+  del(k) { try { localStorage.removeItem(k); } catch (e) { /* ignore */ } }
 };
 
-let settings = store.get('wt-settings', null);   // { url, token }
-let prog = store.get('wt-program', null);        // last copy of the sheet: { weeks, columns, fetched }
-let pend = store.get('wt-pending', {});          // edits not yet in the sheet, by exercise and date
-const prefs = store.get('wt-prefs', {});
-const sync = { busy: false, state: '', msg: '', timer: 0, retry: 0 };
-const ui = { view: settings ? 'home' : 'setup', w: 0, d: 0, l: '', kg: 20, reps: 5, diff: '', open: false, edit: null, adding: false, err: '' };
+/* Several sheets can be connected. Each keeps its own program copy, sync queue and week choice,
+   under storage keys ending in the sheet's id. */
+let conns = store.get('wt-conns', null);   // [{ id, name, url, token, auto }]; auto: name still to come from the spreadsheet
+let active = store.get('wt-active', null); // id of the sheet on screen
+const key = (name, id = active) => `wt-${name}:${id}`;
+migrate();
+const cur = () => conns.find(c => c.id === active) || null;
+let prog = null;  // the active sheet's last copy: { weeks, columns, fetched }
+let pend = {};    // its edits not yet in the sheet, by exercise and date
+let prefs = {};
+loadActive();
+const sync = { busy: false, again: false, state: '', msg: '', timer: 0, retry: 0, errs: {} };
+const ui = { view: cur() ? 'home' : 'setup', w: 0, d: 0, l: '', kg: 20, reps: 5, diff: '', open: false, edit: null, adding: false, err: '', cid: null, rmArm: false };
+
+/* Moves a single connection saved by the first version of the app into the list, keeping its data. */
+function migrate() {
+  if (Array.isArray(conns)) return;
+  conns = [];
+  const old = store.get('wt-settings', null);
+  if (old && old.url) {
+    const id = 'c1';
+    conns.push({ id, name: 'My sheet', url: old.url, token: old.token, auto: true });
+    ['program', 'pending', 'prefs'].forEach(n => { const v = store.get(`wt-${n}`, null); if (v != null) store.set(key(n, id), v); });
+    active = id;
+  }
+  if (store.set('wt-conns', conns) && store.set('wt-active', active)) ['settings', 'program', 'pending', 'prefs'].forEach(n => store.del(`wt-${n}`));
+}
+function loadActive() {
+  prog = active ? store.get(key('program'), null) : null;
+  pend = active ? store.get(key('pending'), {}) : {};
+  prefs = active ? store.get(key('prefs'), {}) : {};
+}
+function saveConns() { store.set('wt-conns', conns); store.set('wt-active', active); }
 let toastTimer = 0;
 
 const pad = n => String(n).padStart(2, '0');
@@ -32,7 +60,7 @@ const fd = s => pd(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'shor
 const fdl = s => pd(s).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
 const kgt = v => v === 0 ? 'Bodyweight' : L.isNum(v) ? `${L.fmtKg(v)} kg` : '—';
 const since = t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`; };
-const savePend = () => store.set('wt-pending', pend);
+const savePend = () => store.set(key('pending'), pend);
 const pendCount = () => Object.keys(pend).length;
 
 /* ---------- program data ---------- */
@@ -103,10 +131,10 @@ function rxMain(rx) {
 const rxSub = rx => [rx.rpe && (/^\d/.test(rx.rpe) ? `RPE ${rx.rpe}` : rx.rpe), rx.rest && `Rest ${rx.rest}`].filter(Boolean).join(' · ');
 
 /* ---------- talking to the sheet ---------- */
-async function api(body) {
+async function api(c, body) {
   let r, j;
   try {
-    r = await fetch(settings.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...body, token: settings.token }) });
+    r = await fetch(c.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ ...body, token: c.token }) });
   } catch (e) {
     throw new Error(navigator.onLine ? 'could not reach the sheet' : 'offline');
   }
@@ -116,56 +144,81 @@ async function api(body) {
   if (!j.ok) throw new Error(j.error || 'the sheet returned an error');
   return j;
 }
+const progFrom = res => ({ weeks: res.weeks || [], columns: res.columns || [], fetched: Date.now() });
+/* A sheet added without a name takes the spreadsheet's own name the first time it's read. */
+function nameFrom(c, res) { if (c && c.auto && res.title) { c.name = res.title; c.auto = false; saveConns(); } }
 function setProgram(res) {
-  prog = { weeks: res.weeks || [], columns: res.columns || [], fetched: Date.now() };
-  store.set('wt-program', prog);
+  prog = progFrom(res);
+  store.set(key('program'), prog);
+  nameFrom(cur(), res);
 }
+const pendOf = id => (id === active ? pend : store.get(key('pending', id), {}));
+function putPendOf(id, q) { if (id === active) { pend = q; savePend(); } else store.set(key('pending', id), q); }
+const waiting = id => Object.keys(pendOf(id)).length;
+const anyWaiting = () => conns.some(c => waiting(c.id));
 function queueSync() {
   clearTimeout(sync.timer);
   sync.timer = setTimeout(syncAll, 400);
   updateStatus();
 }
+/* Sends every sheet's waiting edits, not just the one on screen. */
 async function syncAll() {
-  if (sync.busy || !settings || !pendCount()) return;
+  if (sync.busy) return;
+  const todo = conns.filter(c => waiting(c.id));
+  if (!todo.length) return;
   sync.busy = true; updateStatus();
   let failed = false;
-  for (const k of Object.keys(pend)) {
-    const p = pend[k];
-    if (!p) continue;
-    const ts = p.ts;
-    try {
-      const res = await api({ action: 'save', w: p.w, d: p.d, l: p.l, date: p.date, note: p.note || '',
-        sets: p.sets.map(s => ({ warm: !!s.warm, kg: s.kg, reps: s.reps, diff: s.diff || '' })) });
-      setProgram(res);
-      if (pend[k] && pend[k].ts === ts) { delete pend[k]; savePend(); }
-      sync.state = 'ok'; sync.msg = '';
-    } catch (e) {
-      failed = true; sync.state = navigator.onLine ? 'error' : 'offline'; sync.msg = e.message;
-      break;
+  for (const c of todo) {
+    for (const k of Object.keys(pendOf(c.id))) {
+      const p = pendOf(c.id)[k];
+      if (!p) continue;
+      const ts = p.ts;
+      try {
+        const res = await api(c, { action: 'save', w: p.w, d: p.d, l: p.l, date: p.date, note: p.note || '',
+          sets: p.sets.map(s => ({ warm: !!s.warm, kg: s.kg, reps: s.reps, diff: s.diff || '' })) });
+        if (c.id === active) setProgram(res); else { store.set(key('program', c.id), progFrom(res)); nameFrom(c, res); }
+        const q = pendOf(c.id);
+        if (q[k] && q[k].ts === ts) { delete q[k]; putPendOf(c.id, q); }
+        delete sync.errs[c.id];
+        if (c.id === active) { sync.state = 'ok'; sync.msg = ''; }
+      } catch (e) {
+        failed = true; sync.errs[c.id] = e.message;
+        if (c.id === active) { sync.state = navigator.onLine ? 'error' : 'offline'; sync.msg = e.message; }
+        break; // retry this sheet later, carry on with the others
+      }
     }
   }
   sync.busy = false;
   clearTimeout(sync.retry);
   if (failed) sync.retry = setTimeout(syncAll, 30000);
-  else if (pendCount()) queueSync();
+  else if (anyWaiting()) queueSync();
   afterData();
 }
 async function refresh() {
-  if (!settings || sync.busy) return;
+  const c = cur();
+  if (!c) return;
+  if (sync.busy) { sync.again = true; return; } // e.g. switched sheet mid-sync: read it when that's done
   if (pendCount()) return syncAll();
   sync.busy = true; updateStatus();
-  try { setProgram(await api({ action: 'read' })); sync.state = 'ok'; sync.msg = ''; }
-  catch (e) { sync.state = navigator.onLine ? 'error' : 'offline'; sync.msg = e.message; }
+  try {
+    const res = await api(c, { action: 'read' });
+    if (c.id === active) { setProgram(res); sync.state = 'ok'; sync.msg = ''; }
+    else { store.set(key('program', c.id), progFrom(res)); nameFrom(c, res); }
+  } catch (e) { if (c.id === active) { sync.state = navigator.onLine ? 'error' : 'offline'; sync.msg = e.message; } }
   sync.busy = false;
+  if (anyWaiting()) queueSync();
   afterData();
 }
 /* New data arrived: redraw, unless that would reset the wheels or a form being typed in. */
 function afterData() {
   if (ui.view === 'ex' || ui.view === 'setup' || ui.adding) updateStatus(); else render();
+  if (sync.busy) return;
+  if (sync.again) { sync.again = false; refresh(); }
+  else if (!prog && cur() && sync.state !== 'error' && sync.state !== 'offline') refresh();
 }
 function statusText() {
   const n = pendCount();
-  if (!settings) return '';
+  if (!cur()) return '';
   if (sync.busy) return 'Syncing with your sheet…';
   if (n) {
     const what = n === 1 ? '1 exercise' : `${n} exercises`;
@@ -184,25 +237,40 @@ function updateStatus() {
 
 /* ---------- screens ---------- */
 const syncBtn = () => `<button class="sync" data-sync></button>`;
-const homeBar = () => `<header class="bar"><button class="pill" data-go="today">Today's log</button><button class="pill" data-go="past">Past logs</button></header>`;
-const footer = () => `<p class="note"><button class="lnk" data-go="setup">Sheet connection</button></p>`;
+const homeBar = () => `<header class="bar"><button class="pill" data-go="today">Today's log</button><button class="pill" data-go="past">Past logs</button></header>
+  <button class="who" data-go="sheets"><b>${esc(cur() ? cur().name : '')}</b><span>${conns.length > 1 ? 'Switch sheet' : 'Sheets'}</span></button>`;
 
 function setupV() {
-  const s = settings || {};
-  return `<header class="bar"><span class="bt">Workout log</span>${settings ? '<button class="back" data-go="home">Cancel</button>' : ''}</header>
-  <h1>Connect your sheet</h1>
-  <p class="lead">Paste the web app URL and the token from the Apps Script setup. They're saved on this phone only.</p>
+  const c = conns.find(x => x.id === ui.cid) || {}, first = !conns.length, n = c.id ? waiting(c.id) : 0;
+  return `<header class="bar"><span class="bt">Workout log</span>${first ? '' : '<button class="back" data-go="sheets">Cancel</button>'}</header>
+  <h1>${c.id ? 'Edit sheet' : first ? 'Connect your sheet' : 'Add a sheet'}</h1>
+  <p class="lead">Paste the web app URL and the token from that sheet's Apps Script setup. They're saved on this phone only.</p>
   <form class="addf" id="setupf">
-    <label for="su">Web app URL<input id="su" name="u" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(s.url || '')}" required></label>
-    <label for="sk">Token<input id="sk" name="t" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(s.token || '')}" required></label>
-    <button class="btn" id="sgo">Connect</button>
+    <label for="sn">Name<input id="sn" name="n" autocomplete="off" placeholder="Leave empty to use the spreadsheet's name" value="${esc(c.id && !c.auto ? c.name : '')}"></label>
+    <label for="su">Web app URL<input id="su" name="u" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(c.url || '')}" required></label>
+    <label for="sk">Token<input id="sk" name="t" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(c.token || '')}" required></label>
+    <button class="btn" id="sgo">${c.id ? 'Save' : 'Connect'}</button>
     ${ui.err ? `<p class="err">${esc(ui.err)}</p>` : ''}
-  </form>`;
+  </form>
+  ${c.id ? `<button class="del rm" data-rmc="${esc(c.id)}">${!ui.rmArm ? 'Remove this sheet from the app' : n ? `Tap again to remove. ${n === 1 ? '1 exercise' : `${n} exercises`} not yet synced will be lost` : 'Tap again to remove'}</button>
+  <p class="hint">Removing it here doesn't change the spreadsheet.</p>` : ''}`;
+}
+function sheetsV() {
+  const rows = conns.map(c => {
+    const n = waiting(c.id), err = sync.errs[c.id];
+    const st = n ? `${n === 1 ? '1 exercise' : `${n} exercises`} waiting to sync${err ? ` · ${err}` : ''}` : c.id === active ? 'Open now' : 'All synced';
+    return `<li class="${c.id === active ? 'on' : ''}"><button class="use" data-use="${esc(c.id)}"><b>${esc(c.name)}</b><small>${esc(st)}</small></button><button class="lnk" data-editc="${esc(c.id)}">Edit</button></li>`;
+  }).join('');
+  return `<header class="bar"><button class="back" data-go="home">‹ Home</button><span class="bt">Sheets</span></header>
+  <h1>Your sheets</h1>
+  <ul class="cl">${rows}</ul>
+  <button class="add" data-newc>+ Add a sheet</button>
+  <p class="hint">Each spreadsheet needs its own copy of the script, with its own web app URL and token.</p>`;
 }
 function home() {
-  if (!prog) return `${homeBar()}<h1>Loading your program…</h1>${syncBtn()}${footer()}`;
+  if (!prog) return `${homeBar()}<h1>Loading your program…</h1>${syncBtn()}`;
   const ws = weeks();
-  if (!ws.length) return `${homeBar()}<h1>No weeks found</h1><p class="lead">The app looks for "Week 1" and "Day 1" in column A, with exercise letters (A, B, C…) under each day and the name in the Exercise column.</p>${syncBtn()}${footer()}`;
+  if (!ws.length) return `${homeBar()}<h1>No weeks found</h1><p class="lead">The app looks for "Week 1" and "Day 1" in column A, with exercise letters (A, B, C…) under each day and the name in the Exercise column.</p>${syncBtn()}`;
   if (!week(prefs.wk)) prefs.wk = defaultWeek();
   const W = week(prefs.wk), wi = ws.indexOf(W), t = today();
   const plates = W.days.map(D => {
@@ -217,8 +285,7 @@ function home() {
   return `${homeBar()}
   <div class="wk"><h1>${esc(W.label)}</h1><span class="arr"><button data-wk="-1" aria-label="Previous week" ${wi <= 0 ? 'disabled' : ''}>‹</button><button data-wk="1" aria-label="Next week" ${wi >= ws.length - 1 ? 'disabled' : ''}>›</button></span></div>
   ${syncBtn()}
-  <div class="plates">${plates || '<p class="empty">No days in this week yet.</p>'}</div>
-  ${footer()}`;
+  <div class="plates">${plates || '<p class="empty">No days in this week yet.</p>'}</div>`;
 }
 function addForm() {
   return `<form class="addf" id="addf">
@@ -324,7 +391,7 @@ function updVal() { const el = $('#lval'); if (el) el.textContent = `${kgt(ui.kg
 function render(top) {
   const v = ui.view, [c, on] = col(ui.d);
   app.style.cssText = v === 'day' || v === 'ex' ? `--c:${c};--on:${on}` : '';
-  view.innerHTML = (v === 'setup' ? setupV : v === 'day' ? dayV : v === 'ex' ? exV : v === 'today' ? todayV : v === 'past' ? pastV : home)();
+  view.innerHTML = (v === 'setup' ? setupV : v === 'sheets' ? sheetsV : v === 'day' ? dayV : v === 'ex' ? exV : v === 'today' ? todayV : v === 'past' ? pastV : home)();
   if (ui.view === 'ex') {
     wheel($('#wkg'), L.kgList(ui.kg), L.fmtKg, ui.kg, x => { ui.kg = x; });
     wheel($('#wrp'), REPS, String, ui.reps, x => { ui.reps = x; });
@@ -375,18 +442,43 @@ function mutateSet(fn) {
   fn(p, i); touch(p); render();
 }
 async function connect(form) {
-  const f = new FormData(form), url = String(f.get('u') || '').trim(), token = String(f.get('t') || '').trim();
+  const f = new FormData(form), name = String(f.get('n') || '').trim(), url = String(f.get('u') || '').trim(), token = String(f.get('t') || '').trim();
   if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url)) { ui.err = 'The URL should start with https://script.google.com/ and end with /exec.'; render(); return; }
-  const prev = settings, btn = $('#sgo');
-  settings = { url, token };
+  const dup = conns.find(x => x.url === url && x.id !== ui.cid);
+  if (dup) { ui.err = `That sheet is already in the app as "${dup.name}".`; render(); return; }
+  const old = conns.find(x => x.id === ui.cid);
+  const c = { id: old ? old.id : L.uid(), url, token,
+    name: name || (old ? old.name : `Sheet ${conns.length + 1}`), auto: !name && (!old || !!old.auto) };
+  const btn = $('#sgo');
   btn.disabled = true; btn.textContent = 'Connecting…';
   try {
-    const res = await api({ action: 'read' });
-    store.set('wt-settings', settings); setProgram(res);
-    ui.err = ''; ui.view = 'home'; delete prefs.wk; render(true); syncAll();
+    const res = await api(c, { action: 'read' });
+    if (old) Object.assign(old, c); else conns.push(c);
+    active = c.id; saveConns(); loadActive(); setProgram(res);
+    sync.state = 'ok'; sync.msg = ''; ui.err = ''; ui.cid = null; ui.view = 'home';
+    render(true); syncAll();
   } catch (e) {
-    settings = prev; ui.err = `Couldn't connect: ${e.message}.`; render();
+    ui.err = `Couldn't connect: ${e.message}.`; render();
   }
+}
+function switchTo(id) {
+  if (!conns.some(c => c.id === id)) return;
+  active = id; saveConns(); loadActive();
+  sync.state = sync.errs[id] ? 'error' : ''; sync.msg = sync.errs[id] || '';
+  ui.view = 'home'; ui.edit = null; ui.adding = false;
+  render(true);
+  refresh();
+}
+function removeConn(id) {
+  conns = conns.filter(c => c.id !== id);
+  ['program', 'pending', 'prefs'].forEach(n => store.del(key(n, id)));
+  delete sync.errs[id];
+  ui.rmArm = false; ui.cid = null;
+  if (active === id) { active = conns.length ? conns[0].id : null; loadActive(); sync.state = ''; sync.msg = ''; }
+  saveConns();
+  ui.view = conns.length ? 'sheets' : 'setup';
+  render(true);
+  refresh();
 }
 async function addExercise(form) {
   const f = new FormData(form), name = String(f.get('n') || '').trim();
@@ -394,7 +486,7 @@ async function addExercise(form) {
   const btn = $('#addgo');
   btn.disabled = true; btn.textContent = 'Adding…';
   try {
-    const res = await api({ action: 'addExercise', w: ui.w, d: ui.d, name, load: f.get('k'), sets: f.get('s'), reps: f.get('r') });
+    const res = await api(cur(), { action: 'addExercise', w: ui.w, d: ui.d, name, load: f.get('k'), sets: f.get('s'), reps: f.get('r') });
     setProgram(res); ui.adding = false; openEx(res.added.l);
   } catch (e) {
     btn.disabled = false; btn.textContent = 'Add and open';
@@ -406,9 +498,13 @@ document.addEventListener('click', ev => {
   const b = ev.target.closest('button');
   if (!b || b.id === 'undo') return;
   const q = b.dataset;
-  if (q.go) { ui.edit = null; ui.adding = false; ui.err = ''; ui.view = q.go; render(true); }
-  else if ('sync' in q) { clearTimeout(sync.retry); if (pendCount()) syncAll(); else refresh(); }
-  else if (q.wk) { const ws = weeks(), W = ws[ws.indexOf(week(prefs.wk)) + Number(q.wk)]; if (W) { prefs.wk = W.w; store.set('wt-prefs', prefs); render(); } }
+  if (q.go) { ui.edit = null; ui.adding = false; ui.err = ''; ui.rmArm = false; ui.view = q.go; render(true); }
+  else if (q.use) switchTo(q.use);
+  else if ('newc' in q) { ui.cid = null; ui.err = ''; ui.rmArm = false; ui.view = 'setup'; render(true); }
+  else if (q.editc) { ui.cid = q.editc; ui.err = ''; ui.rmArm = false; ui.view = 'setup'; render(true); }
+  else if (q.rmc) { if (!ui.rmArm) { ui.rmArm = true; render(); } else removeConn(q.rmc); }
+  else if ('sync' in q) { clearTimeout(sync.retry); if (anyWaiting()) syncAll(); else refresh(); }
+  else if (q.wk) { const ws = weeks(), W = ws[ws.indexOf(week(prefs.wk)) + Number(q.wk)]; if (W) { prefs.wk = W.w; store.set(key('prefs'), prefs); render(); } }
   else if (q.day) { ui.w = prefs.wk; ui.d = +q.day; ui.view = 'day'; ui.adding = false; render(true); }
   else if (q.ex) openEx(q.ex);
   else if (q.open) { const [w, d, l] = q.open.split('|'); ui.w = +w; ui.d = +d; openEx(l); }
@@ -449,14 +545,14 @@ document.addEventListener('input', ev => {
   updateStatus();
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible' || !settings) return;
-  if (pendCount()) syncAll();
+  if (document.visibilityState !== 'visible' || !cur()) return;
+  if (anyWaiting()) syncAll();
   else if (!prog || Date.now() - prog.fetched > 60000) refresh();
 });
-window.addEventListener('online', () => { if (pendCount()) syncAll(); else refresh(); });
+window.addEventListener('online', () => { if (anyWaiting()) syncAll(); else refresh(); });
 window.addEventListener('offline', updateStatus);
 
 render(true);
-if (settings) { if (pendCount()) syncAll(); else refresh(); }
+if (cur()) refresh();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }

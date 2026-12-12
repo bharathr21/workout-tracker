@@ -55,18 +55,29 @@ A new row starts only when the weight or reps change. The date (and the exercise
 2. Paste the web app URL and the token, and tap **Connect**.
 3. Tap **Share → Add to Home Screen**. From now on, open it from the home-screen icon.
 
-The URL and token are stored on the phone only, never in the code. To change them, use **Sheet connection** at the bottom of the home screen.
+The URL and token are stored on the phone only, never in the code. To change them, tap the sheet's name under the top buttons on the home screen, then **Edit**.
+
+### More than one sheet
+
+The app can hold several spreadsheets, for example one per program or per person. Each one keeps its own copy of the program and its own queue of sets waiting to sync, so you can log offline on one, switch to another and log there, and everything goes to the right sheet when you're back online.
+
+1. Give the new spreadsheet the script: the quickest way is **File → Make a copy** of a sheet that already has it, because the copy brings the script along. Otherwise do step 1 above in the new sheet.
+2. In the new sheet's Apps Script, run **setupToken** and copy the new token. Each spreadsheet has its own token.
+3. **Deploy → New deployment → Web app** as in step 1, and copy its URL. Each spreadsheet has its own web app URL.
+4. In the app, tap the sheet's name on the home screen, then **+ Add a sheet**, paste the URL and token, and tap **Connect**.
+
+Leave the name empty to use the spreadsheet's own name. Tap a sheet in the list to switch to it. **Edit** changes its name, URL or token, or removes it from the app (that doesn't touch the spreadsheet).
 
 ### Security
 
 - The repository holds no secrets, so it can be public. The token lives in the script's properties and on your phone.
 - The script can only touch the spreadsheet it's attached to (`@OnlyCurrentDoc`), and only in the ways written in `Code.gs`: read the program and logs, write log rows, add an exercise row. It can't reach your other files, your email or your Google account.
 - Without the token the web app answers every request with "Wrong token".
-- If the token ever leaks, run **setupToken** again: the old token stops working at once. Then enter the new one in the app. You can also switch the web app off entirely under Deploy → Manage deployments → Archive.
+- If the token ever leaks, run **setupToken** again: the old token stops working at once. Then enter the new one in the app (tap the sheet's name, then **Edit**). You can also switch the web app off entirely under Deploy → Manage deployments → Archive.
 
 ## Using it
 
-- **Home:** the days of the current week; the arrows switch weeks.
+- **Home:** the days of the current week; the arrows switch weeks. The name under the top buttons is the sheet you're logging to: tap it to switch sheets.
 - **Exercise:** the wheels start at the prescribed weight and reps (or what you did last time if nothing is prescribed), then follow your last set. Pick Easy / Medium / Hard if you want, and tap **Log first set**, **Log second set**…
 - **Today's sets:** tap to edit or delete a set. Changes rewrite that exercise's rows for today.
 - **Status line:** green means everything is in the sheet; yellow means some changes are still on the phone (offline or waiting). Tap it to sync or refresh.
